@@ -239,8 +239,8 @@ def resolve_universe(dataset: Dataset, mode: str, raw: str,
         # benchmark, not a universe member, so "every symbol in the price
         # file" never quietly includes it (see `Dataset` docstring). Trading
         # the index itself means loading it as its own price file instead,
-        # which `data/market_spy.csv` already is: committed, and priced back
-        # to 2005 with nothing to fetch.
+        # which `data/market_spy.csv` already is: priced back to 2005 once
+        # `python run.py fetch-market` has written it.
         if MARKET_SYMBOL not in dataset.symbols:
             raise ValueError(
                 f"the S&P 500 universe trades {MARKET_SYMBOL} itself — pick "

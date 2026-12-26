@@ -39,6 +39,7 @@ import numpy as np
 import pandas as pd
 
 from ..data.dataset import Dataset
+from ..data.loaders import check_market_manifest
 from .contract import (HOLD, Intent, MarketContext, Order, Side, Strategy)
 from .costs import CostModel, FillTiming
 from .metrics import (BENCHMARK_LABEL, Performance, alpha, benchmark_equity,
@@ -628,6 +629,10 @@ class Hub:
                 f"{label} rather than the S&P 500 — it says whether this beat "
                 f"holding its own universe, not whether it beat the market. "
                 f"`python run.py fetch-market` writes data/market_spy.csv.")
+        else:
+            mismatch = check_market_manifest()
+            if mismatch:
+                self.warnings.append(mismatch)
 
         for sleeve in sleeves:
             equity = pd.Series(sleeve.equity, index=index[:len(sleeve.equity)])

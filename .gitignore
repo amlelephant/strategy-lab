@@ -9,12 +9,14 @@
 data/*
 !data/.gitkeep
 !data/README.md
-# The exception: half a megabyte, and every alpha number in this repository is
-# measured against it. A benchmark that each clone refetches is a benchmark
-# that differs slightly per clone — adjusted closes get restated — which makes
-# published results unreproducible for the sake of 0.5 MB.
-!data/market_spy.csv
+# The risk-free rate is FRED's DTB3, US government data and public domain, so
+# it is committed and every Sharpe reproduces offline.
 !data/riskfree_3m.csv
+# The S&P 500 benchmark is Yahoo's data, which Yahoo's terms do not allow
+# republishing, so the CSV stays local. Its manifest (window plus a checksum
+# of the closes) is committed instead: a clone that refetches can tell whether
+# it got the series the published alphas were measured against.
+!data/market_spy.manifest.json
 
 # ── generated ────────────────────────────────────────────────────────────
 runs/

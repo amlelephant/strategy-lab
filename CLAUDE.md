@@ -53,10 +53,13 @@ less trustworthy, it is the wrong change.
 - **The risk-free rate is a series, never zero.** Sharpe and alpha are both
   defined on excess returns. Regressing raw returns yields `rf·(1 − β)` of
   alpha nobody earned, concentrated in cash-holding strategies.
-  `data/riskfree_3m.csv` (13-week T-bill, committed) is threaded through
-  `Dataset.risk_free`; the hub warns when it is missing.
+  `data/riskfree_3m.csv` (3-month T-bill, FRED `DTB3`, committed) is threaded
+  through `Dataset.risk_free`; the hub warns when it is missing.
 - **The benchmark is the market, not the universe.** Alpha and beta are
-  measured against the S&P 500 (`data/market_spy.csv`, SPY, committed), never
+  measured against the S&P 500 (`data/market_spy.csv`, SPY from Yahoo; *not*
+  committed, since Yahoo's terms forbid republishing — `python run.py
+  fetch-market` writes it, and the committed `market_spy.manifest.json` makes
+  the hub warn if the local copy differs from the published one), never
   against an equal-weight hold of the names the run happened to select —
   measuring against those credits a strategy for its universe. The equal-weight
   fallback exists only for a clone with no benchmark file, and the hub emits a

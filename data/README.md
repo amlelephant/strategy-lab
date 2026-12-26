@@ -43,10 +43,34 @@ Net Debt/EBITDA · FCF Yield · EV/EBITDA · P/E
 python run.py fetch AAPL MSFT NVDA --start 2020-01-01 --end 2024-12-31
 ```
 
-Writes a tidy CSV to `data/cache/`. **This is the only thing in the repository
-that touches the network.** Nothing inside a backtest fetches — a run that
-re-downloads its own inputs cannot be replayed, and every strategy here used to
-do exactly that.
+Writes a tidy CSV to `data/cache/`. **This and `fetch-market` are the only
+things in the repository that touch the network.** Nothing inside a backtest
+fetches — a run that re-downloads its own inputs cannot be replayed, and every
+strategy here used to do exactly that.
+
+## The benchmark and the risk-free rate
+
+```bash
+python run.py fetch-market
+```
+
+Writes the two series every result is measured against:
+
+* `riskfree_3m.csv` — the 3-month T-bill rate from FRED (`DTB3`). US
+  government data is public domain, so this one **is committed**.
+* `market_spy.csv` — SPY from Yahoo. Yahoo's terms do not allow republishing
+  their data, so this **is not committed**. What is committed is
+  `market_spy.manifest.json`: the exact fetch command, the date range, the row
+  count and a checksum of the closes. If your local copy does not match it,
+  every run says so in its warnings, because alpha and beta will then differ
+  slightly from the published numbers. (Yahoo restates adjusted closes after
+  each dividend, so a refetch over the same window may not match exactly.)
+
+Without `market_spy.csv`, runs fall back to the equal-weight universe as their
+benchmark and warn that they are doing it.
+
+Do not commit any data from Yahoo or SimFin. The `.gitignore` already keeps
+it out of the repository.
 
 With no data at all, everything still runs: pick `synthetic (generated)` in the
 GUI or pass `--data synthetic` on the CLI. Generated prices are labelled as

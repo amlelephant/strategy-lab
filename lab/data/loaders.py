@@ -14,10 +14,10 @@ Anything with a timestamp, a symbol and a close can be loaded. Wide frames
 (one column per symbol) and per-symbol CSV directories are recognised too, and
 `load_prices()` sniffs which of the three it is looking at.
 
-`fetch_yfinance` is the one loader that touches the network, and it caches to
-disk on the way past. Nothing inside a backtest ever downloads: a run that
-refetches its own data is a run that cannot be replayed, and every strategy in
-this repository used to do exactly that.
+`fetch_yfinance` and `fetch_fred` are the only loaders that touch the network,
+and both write to disk on the way past. Nothing inside a backtest ever
+downloads: a run that refetches its own data is a run that cannot be replayed,
+and every strategy in this repository used to do exactly that.
 """
 
 from __future__ import annotations
@@ -45,7 +45,14 @@ _SYMBOL_KEYS = ("symbol", "ticker", "Symbol", "Ticker")
 # in its own file rather than inside a price dump because it is not part of
 # any universe — it is the yardstick, and a yardstick in the price file is a
 # yardstick some strategy will end up holding.
+#
+# The CSV itself is gitignored: it is Yahoo's data, and Yahoo's terms do not
+# allow republishing it. What is committed is `MARKET_MANIFEST` — the window it
+# was fetched over and a checksum of its contents — so a clone that runs
+# `fetch-market` can tell whether it is measuring against the same series the
+# published results were.
 MARKET_FILE = "market_spy.csv"
+MARKET_MANIFEST = "market_spy.manifest.json"
 MARKET_SYMBOL = "SPY"
 MARKET_LABEL = "the S&P 500"
 
@@ -55,9 +62,11 @@ MARKET_LABEL = "the S&P 500"
 # hands every strategy rf·(1−β) of free alpha, which is largest for exactly the
 # strategies that hold cash — a market-timing rule's whole apparent edge can be
 # the interest it was never charged for not earning.
-# `^IRX` is the 13-week Treasury bill yield, stored as an annualised decimal.
+# `DTB3` is FRED's 3-month Treasury bill secondary-market rate (Federal
+# Reserve H.15), stored as an annualised decimal. US government data is public
+# domain, which is why this file, unlike the benchmark, can be committed.
 RISK_FREE_FILE = "riskfree_3m.csv"
-RISK_FREE_SYMBOL = "^IRX"
+RISK_FREE_SYMBOL = "DTB3"
 RISK_FREE_LABEL = "3-month T-bill"
 
 
@@ -330,6 +339,64 @@ def attach_market(dataset: Dataset, source: str | Path | None = None, *,
                    risk_free=dataset.risk_free)
 
 
+def _market_digest(series: pd.Series) -> str:
+    """sha256 over the dates and closes, not over the file's bytes.
+
+    Bytes would differ between two identical series written on Windows and on
+    Linux (line endings), or by two pandas versions (float formatting). Six
+    decimals is well below a cent on SPY and well above float noise.
+    """
+    lines = "".join(f"{t:%Y-%m-%d},{v:.6f}\n" for t, v in series.items())
+    return hashlib.sha256(lines.encode()).hexdigest()
+
+
+def write_market_manifest(start: str, end: str, *,
+                          source: str | Path | None = None) -> Path:
+    """Record what `market_spy.csv` holds, for committing in its place."""
+    path = Path(source) if source is not None else DATA_DIR / MARKET_FILE
+    series = load_market_series(path)
+    if series is None:
+        raise FileNotFoundError(f"no benchmark series at {path}")
+    manifest = {
+        "file": MARKET_FILE,
+        "symbol": MARKET_SYMBOL,
+        "source": "yfinance, auto_adjust=True",
+        "command": f"python run.py fetch-market --start {start} --end {end}",
+        "first": f"{series.index[0]:%Y-%m-%d}",
+        "last": f"{series.index[-1]:%Y-%m-%d}",
+        "rows": int(len(series)),
+        "sha256": _market_digest(series),
+    }
+    out = path.with_name(MARKET_MANIFEST)
+    out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return out
+
+
+def check_market_manifest(source: str | Path | None = None) -> str | None:
+    """Why the local benchmark differs from the committed one, or None.
+
+    None also when either file is missing — a missing benchmark has its own
+    warning, and a missing manifest leaves nothing to compare against.
+    """
+    path = Path(source) if source is not None else DATA_DIR / MARKET_FILE
+    manifest_path = path.with_name(MARKET_MANIFEST)
+    series = load_market_series(path)
+    if series is None or not manifest_path.exists():
+        return None
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if _market_digest(series) == manifest.get("sha256"):
+        return None
+    return (
+        f"data/{MARKET_FILE} is not the series the committed results were "
+        f"measured against ({manifest.get('rows')} rows, "
+        f"{manifest.get('first')} to {manifest.get('last')}; this copy has "
+        f"{len(series)} rows, {series.index[0]:%Y-%m-%d} to "
+        f"{series.index[-1]:%Y-%m-%d}). Yahoo restates adjusted closes after "
+        f"every dividend, so a refetch over the same window can still differ "
+        f"slightly. Alpha and beta here will not match the published numbers "
+        f"exactly.")
+
+
 def load_risk_free_series(source: str | Path | None = None) -> pd.Series | None:
     """Annualised risk-free rate as a decimal, or None if the file is absent.
 
@@ -417,6 +484,24 @@ def fetch_yfinance(symbols: Sequence[str], start: str, end: str, *,
         tidy.to_csv(cached, index=False)
     return _from_tidy(tidy, name=name or f"yfinance {interval}",
                       report_lag_days=60)
+
+
+def fetch_fred(series_id: str, start: str, end: str) -> pd.Series:
+    """One FRED series as a float Series on a date index, values as quoted.
+
+    No API key: the public `fredgraph.csv` endpoint serves any series. FRED
+    marks a missing day (a bond-market holiday) with ".", which is dropped.
+    """
+    url = (f"https://fred.stlouisfed.org/graph/fredgraph.csv"
+           f"?id={series_id}&cosd={start}&coed={end}")
+    frame = pd.read_csv(url, na_values=".")
+    time_col = _find(frame, ("observation_date", "DATE", *_TIME_KEYS))         or frame.columns[0]
+    series = pd.Series(
+        pd.to_numeric(frame[series_id], errors="coerce").to_numpy(dtype=float),
+        index=pd.to_datetime(frame[time_col]), name=series_id).dropna()
+    if series.empty:
+        raise RuntimeError(f"FRED returned nothing for {series_id}")
+    return series
 
 
 # ═══════════════════════════════════════════════════════════════════════════

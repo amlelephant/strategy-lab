@@ -295,6 +295,30 @@ def test_a_run_with_a_market_series_does_not_warn_and_labels_the_market():
     assert "the S&P 500" in result.sleeves[0].performance.verdict()
 
 
+def test_the_market_manifest_notices_a_different_series(tmp_path):
+    """The benchmark CSV is not committed; its manifest is what catches drift.
+
+    A clone refetches the series, and Yahoo restates adjusted closes after
+    every dividend. The manifest must pass the file it was written from and
+    flag one whose closes moved, or published alphas silently stop matching.
+    """
+    from lab.data.loaders import check_market_manifest, write_market_manifest
+
+    path = tmp_path / "market_spy.csv"
+    frame = pd.DataFrame({
+        "timestamp": pd.bdate_range("2024-01-02", periods=50),
+        "symbol": "SPY",
+        "close": np.linspace(400.0, 450.0, 50),
+    })
+    frame.to_csv(path, index=False)
+    write_market_manifest("2024-01-01", "2024-03-12", source=path)
+    assert check_market_manifest(path) is None
+
+    frame.loc[10, "close"] += 0.01
+    frame.to_csv(path, index=False)
+    assert "not the series" in check_market_manifest(path)
+
+
 def test_narrowing_a_dataset_keeps_its_benchmark():
     """`for_universe` and `between` must not silently drop the yardstick.
 

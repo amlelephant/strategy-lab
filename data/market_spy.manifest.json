@@ -1,0 +1,10 @@
+{
+  "file": "market_spy.csv",
+  "symbol": "SPY",
+  "source": "yfinance, auto_adjust=True",
+  "command": "python run.py fetch-market --start 2005-01-01 --end 2025-06-28",
+  "first": "2005-01-03",
+  "last": "2025-06-27",
+  "rows": 5154,
+  "sha256": "cd3d1ddb422a1a2c507271b19239b36c7768f9184b99a4e81a64916cfa32b74d"
+}

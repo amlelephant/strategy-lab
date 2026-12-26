@@ -7,7 +7,7 @@ run.py — the command line for strategy-lab.
     python run.py backtest stat_arb --symbols KO,PEP
     python run.py sweep mean_reversion --symbols KO,PEP,XOM,CVX
     python run.py fetch AAPL MSFT --start 2020-01-01 --end 2024-12-31
-    python run.py fetch-market                       refresh the S&P 500 benchmark
+    python run.py fetch-market                       fetch the S&P 500 benchmark and T-bill rate
     python run.py scan-pairs --all-with-fundamentals --min-price 5 --out pairs.txt
     python run.py freeze --out dist                   static mirror of the read-only pages
 
@@ -178,20 +178,24 @@ def cmd_fetch_market(args) -> None:
     """Download the two series every result is measured against.
 
     Separate from `fetch` because neither is a universe — they are the
-    yardsticks, they go to fixed paths, and they are the two data files
-    committed to the repository so that a clone reproduces every alpha and
-    every Sharpe offline.
+    yardsticks, and they go to fixed paths.
 
       * `market_spy.csv`  — the S&P 500, what alpha and beta are measured
-                            against.
-      * `riskfree_3m.csv` — the 13-week T-bill yield, annualised decimal.
-                            Sharpe and alpha are both defined on returns in
-                            excess of it, and assuming it is zero hands a
-                            low-beta strategy alpha it did not earn.
+                            against. From Yahoo, so gitignored: Yahoo's terms
+                            do not allow republishing it. Its manifest (window
+                            and checksum) is written beside it and *is*
+                            committed, so a later run can tell whether it is
+                            measuring against the same series.
+      * `riskfree_3m.csv` — the 3-month T-bill rate, annualised decimal, from
+                            FRED. Public domain, so committed. Sharpe and alpha
+                            are both defined on returns in excess of it, and
+                            assuming it is zero hands a low-beta strategy alpha
+                            it did not earn.
     """
     from lab.data.loaders import (CLOSE, MARKET_FILE, MARKET_SYMBOL,
                                   RISK_FREE_FILE, RISK_FREE_SYMBOL,
-                                  fetch_yfinance)
+                                  fetch_fred, fetch_yfinance,
+                                  write_market_manifest)
 
     dataset = fetch_yfinance([MARKET_SYMBOL], args.start, args.end)
     out = DATA_DIR / MARKET_FILE
@@ -200,14 +204,14 @@ def cmd_fetch_market(args) -> None:
             .reset_index())
     tidy.insert(1, "symbol", MARKET_SYMBOL)
     tidy.to_csv(out, index=False)
-    print(f"\n{dataset}\n  written to {out}")
+    manifest = write_market_manifest(args.start, args.end, source=out)
+    print(f"\n{dataset}\n  written to {out}\n  manifest {manifest}")
 
-    rates = fetch_yfinance([RISK_FREE_SYMBOL], args.start, args.end)
-    series = rates._fields[CLOSE][RISK_FREE_SYMBOL].dropna()
-    # ^IRX quotes the yield in percent; stored as a decimal so no consumer has
-    # to remember the factor of 100. Clipped at zero — the series prints small
-    # negative values a few days in 2015 and 2020, which are quirks of the
-    # discount-rate quote rather than a rate anyone was paid.
+    series = fetch_fred(RISK_FREE_SYMBOL, args.start, args.end)
+    # DTB3 quotes the rate in percent; stored as a decimal so no consumer has
+    # to remember the factor of 100. Clipped at zero — the discount-basis
+    # quote can dip a hair below zero, which is a quirk of the quote rather
+    # than a rate anyone was paid.
     rf_out = DATA_DIR / RISK_FREE_FILE
     ((series / 100.0).clip(lower=0.0).rename("rate").rename_axis("timestamp")
      .reset_index().to_csv(rf_out, index=False))
@@ -350,7 +354,8 @@ def build_parser() -> argparse.ArgumentParser:
     fetch.set_defaults(func=cmd_fetch)
 
     market = sub.add_parser("fetch-market",
-                            help="download the S&P 500 benchmark to data/")
+                            help="download the S&P 500 benchmark and the "
+                                 "risk-free rate to data/")
     market.add_argument("--start", default="2005-01-01")
     # Dated explicitly rather than left as None: the fetch cache keys on the
     # range, and "None" would key one entry that silently means a different
